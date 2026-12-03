@@ -1002,12 +1002,12 @@ cleanup:
 		sexp = NULL;
 	}
 
-	if (key_hexgrip == NULL) {
+	if (key_hexgrip != NULL) {
 		free(key_hexgrip);
 		key_hexgrip = NULL;
 	}
 
-	if (keypairinfo == NULL) {
+	if (keypairinfo != NULL) {
 		free(keypairinfo);
 		keypairinfo = NULL;
 	}
