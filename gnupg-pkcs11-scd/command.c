@@ -1136,7 +1136,7 @@ gpg_error_t _cmd_pksign_type (assuan_context_t ctx, char *line, int typehint)
 		{NULL, 0, NULL, NULL}
 	};
 
-	if (data->data == NULL) {
+	if (data == NULL || data->data == NULL || data->size == 0) {
 		error = GPG_ERR_INV_DATA;
 		goto cleanup;
 	}
