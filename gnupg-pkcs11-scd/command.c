@@ -1177,17 +1177,16 @@ gpg_error_t _cmd_pksign_type (assuan_context_t ctx, char *line, int typehint)
 			if (hash == NULL || !strcmp (hash, hashes[i].name)) {
 				if (hash != NULL && data->size == hashes[i].digest_size) {
 					ec_data.data = data->data;
+					ec_data.size = hashes[i].sign_size;
 				}
 				else if (
 					data->size == hashes[i].prefix_size + hashes[i].digest_size &&
 					!memcmp (data->data, hashes[i].prefix, hashes[i].prefix_size)
 				) {
 					ec_data.data = data->data + hashes[i].prefix_size;
+					ec_data.size = hashes[i].sign_size;
 				}
 				if (ec_data.data != NULL) {
-					/* ECDSA uses the leftmost order bits of an oversized digest.
-					 * P-384's order is 384 bits, so truncation is byte aligned. */
-					ec_data.size = hashes[i].sign_size;
 					found = 1;
 					break;
 				}
