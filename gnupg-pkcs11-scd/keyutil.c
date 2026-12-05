@@ -203,6 +203,7 @@ keyutil_get_p384_sexp (unsigned char *der, size_t len, gcry_sexp_t *p_sexp)
 {
 	gpg_err_code_t error = GPG_ERR_WRONG_PUBKEY_ALGO;
 	unsigned char q[97] = { 0x04 };
+	gcry_sexp_t sexp = NULL;
 	gcry_ctx_t ec = NULL;
 	gcry_mpi_point_t point = NULL;
 #if defined(ENABLE_GNUTLS)
@@ -272,25 +273,28 @@ keyutil_get_p384_sexp (unsigned char *der, size_t len, gcry_sexp_t *p_sexp)
 		goto cleanup;
 	}
 #endif
-	if (gcry_sexp_build (p_sexp, NULL,
+	if (gcry_sexp_build (&sexp, NULL,
 		"(public-key(ecc(curve %s)(q %b)))", "NIST P-384", (int)sizeof (q), q)) {
 		error = GPG_ERR_BAD_KEY;
 		goto cleanup;
 	}
 	/* Validate with the same curve implementation that computes the keygrip. */
 	if (
-		gcry_mpi_ec_new (&ec, *p_sexp, NULL) ||
+		gcry_mpi_ec_new (&ec, sexp, NULL) ||
 		!(point = gcry_mpi_ec_get_point ("q", ec, 1)) ||
 		!gcry_mpi_ec_curve_point (point, ec)
 	) {
-		gcry_sexp_release (*p_sexp);
-		*p_sexp = NULL;
 		error = GPG_ERR_BAD_KEY;
 		goto cleanup;
 	}
+	*p_sexp = sexp;
+	sexp = NULL;
 	error = GPG_ERR_NO_ERROR;
 
 cleanup:
+	if (sexp != NULL) {
+		gcry_sexp_release (sexp);
+	}
 	if (point) gcry_mpi_point_release (point);
 	if (ec) gcry_ctx_release (ec);
 #if defined(ENABLE_GNUTLS)
