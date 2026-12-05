@@ -278,9 +278,11 @@ keyutil_get_p384_sexp (unsigned char *der, size_t len, gcry_sexp_t *p_sexp)
 		goto cleanup;
 	}
 	/* Validate with the same curve implementation that computes the keygrip. */
-	if (gcry_mpi_ec_new (&ec, *p_sexp, NULL) ||
+	if (
+		gcry_mpi_ec_new (&ec, *p_sexp, NULL) ||
 		!(point = gcry_mpi_ec_get_point ("q", ec, 1)) ||
-		!gcry_mpi_ec_curve_point (point, ec)) {
+		!gcry_mpi_ec_curve_point (point, ec)
+	) {
 		gcry_sexp_release (*p_sexp);
 		*p_sexp = NULL;
 		error = GPG_ERR_BAD_KEY;
