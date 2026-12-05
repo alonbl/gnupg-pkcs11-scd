@@ -1115,6 +1115,10 @@ gpg_error_t _cmd_pksign_type (assuan_context_t ctx, char *line, int typehint)
 	pkcs11h_certificate_t cert = NULL;
 	cmd_data_t *data = (cmd_data_t *)assuan_get_pointer (ctx);
 	cmd_data_t *_data = data;
+	cmd_data_t ec_data = {0};
+	gcry_sexp_t public_key = NULL;
+	gcry_sexp_t ec_key = NULL;
+	CK_MECHANISM_TYPE mechanism;
 	int need_free__data = 0;
 	int session_locked = 0;
 	unsigned char *sig = NULL;
@@ -1147,164 +1151,203 @@ gpg_error_t _cmd_pksign_type (assuan_context_t ctx, char *line, int typehint)
 		error = GPG_ERR_INV_DATA;
 		goto cleanup;
 	}
-	/*
-	 * sender prefixed data with algorithm OID
-	 */
-	if (hash != NULL) {
-		if (!strcmp(hash, "rmd160") && data->size == (0x14 + sizeof(rmd160_prefix)) &&
-			!memcmp (data->data, rmd160_prefix, sizeof (rmd160_prefix))) {
-			inject = INJECT_NONE;
+
+	/* Resolve the key before deciding how to frame the digest. */
+	if ((error = _get_certificate_by_name (ctx, l, typehint, &cert_id, NULL)) != GPG_ERR_NO_ERROR ||
+		(error = get_cert_sexp (ctx, cert_id, &public_key)) != GPG_ERR_NO_ERROR) {
+		goto cleanup;
+	}
+	if ((ec_key = gcry_sexp_find_token (public_key, "ecc", 0)) != NULL) {
+		/* ECDSA uses the leftmost order bits of an oversized digest.
+		 * P-384's order is 384 bits, so truncation is byte aligned. */
+		const struct {
+			const char *name;
+			const unsigned char *prefix;
+			size_t prefix_size;
+			size_t digest_size;
+			size_t sign_size;
+		} hashes[] = {
+			{ "sha224", sha224_prefix, sizeof (sha224_prefix), 28, 28 },
+			{ "sha256", sha256_prefix, sizeof (sha256_prefix), 32, 32 },
+			{ "sha384", sha384_prefix, sizeof (sha384_prefix), 48, 48 },
+			{ "sha512", sha512_prefix, sizeof (sha512_prefix), 64, 48 }
+		};
+		size_t i;
+
+		for (
+			i = 0;
+			i < sizeof (hashes) / sizeof (hashes[0]) && ec_data.data == NULL;
+			i++
+		) {
+			if (hash == NULL || !strcmp (hash, hashes[i].name)) {
+				if (hash != NULL && data->size == hashes[i].digest_size) {
+					ec_data.data = data->data;
+					ec_data.size = hashes[i].sign_size;
+				}
+				else if (
+					data->size == hashes[i].prefix_size + hashes[i].digest_size &&
+					!memcmp (data->data, hashes[i].prefix, hashes[i].prefix_size)
+				) {
+					ec_data.data = data->data + hashes[i].prefix_size;
+					ec_data.size = hashes[i].sign_size;
+				}
+			}
 		}
-		else if (!strcmp(hash, "rmd160") && data->size == 0x14) {
-			inject = INJECT_RMD160;
-		}
-		else if (!strcmp(hash, "md5") && data->size == (0x10 + sizeof(md5_prefix)) &&
-			!memcmp (data->data, md5_prefix, sizeof (md5_prefix))) {
-			inject = INJECT_NONE;
-		}
-		else if (!strcmp(hash, "md5") && data->size == 0x10) {
-			inject = INJECT_MD5;
-		}
-		else if (!strcmp(hash, "sha1") && data->size == (0x14 + sizeof(sha1_prefix)) &&
-			!memcmp (data->data, sha1_prefix, sizeof (sha1_prefix))) {
-			inject = INJECT_NONE;
-		}
-		else if (!strcmp(hash, "sha1") && data->size == 0x14) {
-			inject = INJECT_SHA1;
-		}
-		else if (!strcmp(hash, "sha224") && data->size == (0x1c + sizeof(sha224_prefix)) &&
-			!memcmp (data->data, sha224_prefix, sizeof (sha224_prefix))) {
-			inject = INJECT_NONE;
-		}
-		else if (!strcmp(hash, "sha224") && data->size == 0x1c) {
-			inject = INJECT_SHA224;
-		}
-		else if (!strcmp(hash, "sha256") && data->size == (0x20 + sizeof(sha256_prefix)) &&
-			!memcmp (data->data, sha256_prefix, sizeof (sha256_prefix))) {
-			inject = INJECT_NONE;
-		}
-		else if (!strcmp(hash, "sha256") && data->size == 0x20) {
-			inject = INJECT_SHA256;
-		}
-		else if (!strcmp(hash, "sha384") && data->size == (0x30 + sizeof(sha384_prefix)) &&
-			!memcmp (data->data, sha384_prefix, sizeof (sha384_prefix))) {
-			inject = INJECT_NONE;
-		}
-		else if (!strcmp(hash, "sha384") && data->size == 0x30) {
-			inject = INJECT_SHA384;
-		}
-		else if (!strcmp(hash, "sha512") && data->size == (0x40 + sizeof(sha512_prefix)) &&
-			!memcmp (data->data, sha512_prefix, sizeof (sha512_prefix))) {
-			inject = INJECT_NONE;
-		}
-		else if (!strcmp(hash, "sha512") && data->size == 0x40) {
-			inject = INJECT_SHA512;
-		}
-		else {
-			common_log (LOG_DEBUG, "unsupported hash algo (hash=%s,size=%d)", hash, data->size);
+		if (ec_data.data == NULL) {
 			error = GPG_ERR_UNSUPPORTED_ALGORITHM;
 			goto cleanup;
 		}
+		_data = &ec_data;
+		mechanism = CKM_ECDSA;
 	}
 	else {
-		if (
-			data->size == 0x10 + sizeof (md5_prefix) ||
-			data->size == 0x14 + sizeof (sha1_prefix) ||
-			data->size == 0x14 + sizeof (rmd160_prefix)
-		) {
-			if (
-				memcmp (data->data, md5_prefix, sizeof (md5_prefix)) &&
-				memcmp (data->data, sha1_prefix, sizeof (sha1_prefix)) &&
-				memcmp (data->data, rmd160_prefix, sizeof (rmd160_prefix))
-			) {
+		mechanism = CKM_RSA_PKCS;
+		/*
+		 * sender prefixed data with algorithm OID
+		 */
+		if (hash != NULL) {
+			if (!strcmp(hash, "rmd160") && data->size == (0x14 + sizeof(rmd160_prefix)) &&
+				!memcmp (data->data, rmd160_prefix, sizeof (rmd160_prefix))) {
+				inject = INJECT_NONE;
+			}
+			else if (!strcmp(hash, "rmd160") && data->size == 0x14) {
+				inject = INJECT_RMD160;
+			}
+			else if (!strcmp(hash, "md5") && data->size == (0x10 + sizeof(md5_prefix)) &&
+				!memcmp (data->data, md5_prefix, sizeof (md5_prefix))) {
+				inject = INJECT_NONE;
+			}
+			else if (!strcmp(hash, "md5") && data->size == 0x10) {
+				inject = INJECT_MD5;
+			}
+			else if (!strcmp(hash, "sha1") && data->size == (0x14 + sizeof(sha1_prefix)) &&
+				!memcmp (data->data, sha1_prefix, sizeof (sha1_prefix))) {
+				inject = INJECT_NONE;
+			}
+			else if (!strcmp(hash, "sha1") && data->size == 0x14) {
+				inject = INJECT_SHA1;
+			}
+			else if (!strcmp(hash, "sha224") && data->size == (0x1c + sizeof(sha224_prefix)) &&
+				!memcmp (data->data, sha224_prefix, sizeof (sha224_prefix))) {
+				inject = INJECT_NONE;
+			}
+			else if (!strcmp(hash, "sha224") && data->size == 0x1c) {
+				inject = INJECT_SHA224;
+			}
+			else if (!strcmp(hash, "sha256") && data->size == (0x20 + sizeof(sha256_prefix)) &&
+				!memcmp (data->data, sha256_prefix, sizeof (sha256_prefix))) {
+				inject = INJECT_NONE;
+			}
+			else if (!strcmp(hash, "sha256") && data->size == 0x20) {
+				inject = INJECT_SHA256;
+			}
+			else if (!strcmp(hash, "sha384") && data->size == (0x30 + sizeof(sha384_prefix)) &&
+				!memcmp (data->data, sha384_prefix, sizeof (sha384_prefix))) {
+				inject = INJECT_NONE;
+			}
+			else if (!strcmp(hash, "sha384") && data->size == 0x30) {
+				inject = INJECT_SHA384;
+			}
+			else if (!strcmp(hash, "sha512") && data->size == (0x40 + sizeof(sha512_prefix)) &&
+				!memcmp (data->data, sha512_prefix, sizeof (sha512_prefix))) {
+				inject = INJECT_NONE;
+			}
+			else if (!strcmp(hash, "sha512") && data->size == 0x40) {
+				inject = INJECT_SHA512;
+			}
+			else {
+				common_log (LOG_DEBUG, "unsupported hash algo (hash=%s,size=%d)", hash, data->size);
 				error = GPG_ERR_UNSUPPORTED_ALGORITHM;
 				goto cleanup;
 			}
 		}
 		else {
-			/*
-			 * unknown hash algorithm;
-			 * gnupg's scdaemon forces to SHA1
-			 */
-			inject = INJECT_SHA1;
+			if (
+				data->size == 0x10 + sizeof (md5_prefix) ||
+				data->size == 0x14 + sizeof (sha1_prefix) ||
+				data->size == 0x14 + sizeof (rmd160_prefix)
+			) {
+				if (
+					memcmp (data->data, md5_prefix, sizeof (md5_prefix)) &&
+					memcmp (data->data, sha1_prefix, sizeof (sha1_prefix)) &&
+					memcmp (data->data, rmd160_prefix, sizeof (rmd160_prefix))
+				) {
+					error = GPG_ERR_UNSUPPORTED_ALGORITHM;
+					goto cleanup;
+				}
+			}
+			else {
+				/*
+				 * unknown hash algorithm;
+				 * gnupg's scdaemon forces to SHA1
+				 */
+				inject = INJECT_SHA1;
 
-			/* When doing auth operation, hash algorithm prefix detection does not work
-			 * but data always comes with algorithm appended, so do not append anything
-			 * by default. */
-			if (typehint == OPENPGP_AUTH) {
-				inject = INJECT_NONE;
+				/* When doing auth operation, hash algorithm prefix detection does not work
+				 * but data always comes with algorithm appended, so do not append anything
+				 * by default. */
+				if (typehint == OPENPGP_AUTH) {
+					inject = INJECT_NONE;
+				}
 			}
 		}
-	}
 
-	if (inject != INJECT_NONE) {
-		const unsigned char *oid;
-		size_t oid_size;
-		switch (inject) {
-			case INJECT_RMD160:
-				oid = rmd160_prefix;
-				oid_size = sizeof (rmd160_prefix);
-			break;
-			case INJECT_MD5:
-				oid = md5_prefix;
-				oid_size = sizeof (md5_prefix);
-			break;
-			case INJECT_SHA1:
-				oid = sha1_prefix;
-				oid_size = sizeof (sha1_prefix);
-			break;
-			case INJECT_SHA224:
-				oid = sha224_prefix;
-				oid_size = sizeof (sha224_prefix);
-			break;
-			case INJECT_SHA256:
-				oid = sha256_prefix;
-				oid_size = sizeof(sha256_prefix);
-			break;
-			case INJECT_SHA384:
-				oid = sha384_prefix;
-				oid_size = sizeof(sha384_prefix);
-			break;
-			case INJECT_SHA512:
-				oid = sha512_prefix;
-				oid_size = sizeof(sha512_prefix);
-			break;
-			default:
-				error = GPG_ERR_INV_DATA;
+		if (inject != INJECT_NONE) {
+			const unsigned char *oid;
+			size_t oid_size;
+			switch (inject) {
+				case INJECT_RMD160:
+					oid = rmd160_prefix;
+					oid_size = sizeof (rmd160_prefix);
+				break;
+				case INJECT_MD5:
+					oid = md5_prefix;
+					oid_size = sizeof (md5_prefix);
+				break;
+				case INJECT_SHA1:
+					oid = sha1_prefix;
+					oid_size = sizeof (sha1_prefix);
+				break;
+				case INJECT_SHA224:
+					oid = sha224_prefix;
+					oid_size = sizeof (sha224_prefix);
+				break;
+				case INJECT_SHA256:
+					oid = sha256_prefix;
+					oid_size = sizeof(sha256_prefix);
+				break;
+				case INJECT_SHA384:
+					oid = sha384_prefix;
+					oid_size = sizeof(sha384_prefix);
+				break;
+				case INJECT_SHA512:
+					oid = sha512_prefix;
+					oid_size = sizeof(sha512_prefix);
+				break;
+				default:
+					error = GPG_ERR_INV_DATA;
+					goto cleanup;
+			}
+
+			if ((_data = (cmd_data_t *)malloc (sizeof (cmd_data_t))) == NULL) {
+				error = GPG_ERR_ENOMEM;
 				goto cleanup;
+			}
+
+			need_free__data = 1;
+
+			if ((_data->data = (unsigned char *)malloc (data->size + oid_size)) == NULL) {
+				error = GPG_ERR_ENOMEM;
+				goto cleanup;
+			}
+
+			_data->size = 0;
+			memmove (_data->data+_data->size, oid, oid_size);
+			_data->size += oid_size;
+			memmove (_data->data+_data->size, data->data, data->size);
+			_data->size += data->size;
 		}
-
-		if ((_data = (cmd_data_t *)malloc (sizeof (cmd_data_t))) == NULL) {
-			error = GPG_ERR_ENOMEM;
-			goto cleanup;
-		}
-
-		need_free__data = 1;
-
-		if ((_data->data = (unsigned char *)malloc (data->size + oid_size)) == NULL) {
-			error = GPG_ERR_ENOMEM;
-			goto cleanup;
-		}
-
-		_data->size = 0;
-		memmove (_data->data+_data->size, oid, oid_size);
-		_data->size += oid_size;
-		memmove (_data->data+_data->size, data->data, data->size);
-		_data->size += data->size;
 	}
-
-	if (
-		(error = _get_certificate_by_name (
-			ctx,
-			l,
-			typehint,
-			&cert_id,
-			NULL
-		)) != GPG_ERR_NO_ERROR
-	) {
-		goto cleanup;
-	}
-
 	if (
 		(error = common_map_pkcs11_error (
 			pkcs11h_certificate_create (
@@ -1332,7 +1375,7 @@ gpg_error_t _cmd_pksign_type (assuan_context_t ctx, char *line, int typehint)
 		(error = common_map_pkcs11_error (
 			pkcs11h_certificate_signAny (
 				cert,
-				CKM_RSA_PKCS,
+				mechanism,
 				_data->data,
 				_data->size,
 				NULL,
@@ -1352,7 +1395,7 @@ gpg_error_t _cmd_pksign_type (assuan_context_t ctx, char *line, int typehint)
 		(error = common_map_pkcs11_error (
 			pkcs11h_certificate_signAny (
 				cert,
-				CKM_RSA_PKCS,
+				mechanism,
 				_data->data,
 				_data->size,
 				sig,
@@ -1393,6 +1436,12 @@ cleanup:
 		_data->data = NULL;
 		free (_data);
 		_data = NULL;
+	}
+	if (ec_key != NULL) {
+		gcry_sexp_release (ec_key);
+	}
+	if (public_key != NULL) {
+		gcry_sexp_release (public_key);
 	}
 
 	strgetopt_free(options);
