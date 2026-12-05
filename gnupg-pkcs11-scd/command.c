@@ -1178,8 +1178,10 @@ gpg_error_t _cmd_pksign_type (assuan_context_t ctx, char *line, int typehint)
 				if (hash != NULL && data->size == hashes[i].digest_size) {
 					ec_data.data = data->data;
 				}
-				else if (data->size == hashes[i].prefix_size + hashes[i].digest_size &&
-					!memcmp (data->data, hashes[i].prefix, hashes[i].prefix_size)) {
+				else if (
+					data->size == hashes[i].prefix_size + hashes[i].digest_size &&
+					!memcmp (data->data, hashes[i].prefix, hashes[i].prefix_size)
+				) {
 					ec_data.data = data->data + hashes[i].prefix_size;
 				}
 				if (ec_data.data != NULL) {
