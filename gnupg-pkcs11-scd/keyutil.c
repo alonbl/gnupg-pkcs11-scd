@@ -258,8 +258,7 @@ keyutil_get_p384_sexp (unsigned char *der, size_t len, gcry_sexp_t *p_sexp)
 	) {
 		goto cleanup;
 	}
-	key = EVP_PKEY_get1_EC_KEY (pubkey);
-	if (!key) {
+	if ((key = EVP_PKEY_get1_EC_KEY (pubkey)) == NULL) {
 		error = GPG_ERR_BAD_KEY;
 		goto cleanup;
 	}
