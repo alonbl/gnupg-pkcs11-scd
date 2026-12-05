@@ -349,13 +349,14 @@ keyutil_get_cert_sexp (
 			&e_mpi
 		)) != GPG_ERR_NO_ERROR
 	) {
-		if (error == GPG_ERR_WRONG_PUBKEY_ALGO) {
-			error = keyutil_get_p384_sexp (der, len, p_sexp);
+		if (error != GPG_ERR_WRONG_PUBKEY_ALGO) {
+			goto cleanup;
 		}
-		goto cleanup;
+		if ((error = keyutil_get_p384_sexp (der, len, &sexp)) != GPG_ERR_NO_ERROR) {
+			goto cleanup;
+		}
 	}
-
-	if (
+	else if (
 		gcry_sexp_build (
 			&sexp,
 			NULL,
