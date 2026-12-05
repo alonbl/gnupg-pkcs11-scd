@@ -252,8 +252,10 @@ keyutil_get_p384_sexp (unsigned char *der, size_t len, gcry_sexp_t *p_sexp)
 		error = GPG_ERR_BAD_CERT;
 		goto cleanup;
 	}
-	pubkey = X509_get_pubkey (cert);
-	if (!pubkey || EVP_PKEY_base_id (pubkey) != EVP_PKEY_EC) {
+	if (
+		(pubkey = X509_get_pubkey (cert)) == NULL ||
+		EVP_PKEY_base_id (pubkey) != EVP_PKEY_EC
+	) {
 		goto cleanup;
 	}
 	key = EVP_PKEY_get1_EC_KEY (pubkey);
