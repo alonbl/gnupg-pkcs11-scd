@@ -295,12 +295,18 @@ cleanup:
 	if (sexp != NULL) {
 		gcry_sexp_release (sexp);
 	}
-	if (point) gcry_mpi_point_release (point);
-	if (ec) gcry_ctx_release (ec);
+	if (point != NULL) {
+		gcry_mpi_point_release (point);
+	}
+	if (ec != NULL) {
+		gcry_ctx_release (ec);
+	}
 #if defined(ENABLE_GNUTLS)
 	gnutls_free (x.data);
 	gnutls_free (y.data);
-	if (cert) gnutls_x509_crt_deinit (cert);
+	if (cert != NULL) {
+		gnutls_x509_crt_deinit (cert);
+	}
 #elif defined(ENABLE_OPENSSL)
 	EC_KEY_free (key);
 	EVP_PKEY_free (pubkey);
