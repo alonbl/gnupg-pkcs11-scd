@@ -264,6 +264,7 @@ keyutil_get_p384_sexp (unsigned char *der, size_t len, gcry_sexp_t *p_sexp)
 	group = EC_KEY_get0_group (key);
 	pubpoint = EC_KEY_get0_public_key (key);
 	if (!group || EC_GROUP_get_curve_name (group) != NID_secp384r1) {
+		error = GPG_ERR_WRONG_PUBKEY_ALGO;
 		goto cleanup;
 	}
 	if (
