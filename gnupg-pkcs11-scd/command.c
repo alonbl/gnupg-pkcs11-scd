@@ -1118,7 +1118,7 @@ gpg_error_t _cmd_pksign_type (assuan_context_t ctx, char *line, int typehint)
 	cmd_data_t ec_data = {0};
 	gcry_sexp_t public_key = NULL;
 	gcry_sexp_t ec_key = NULL;
-	CK_MECHANISM_TYPE mechanism = CKM_RSA_PKCS;
+	CK_MECHANISM_TYPE mechanism;
 	int need_free__data = 0;
 	int session_locked = 0;
 	unsigned char *sig = NULL;
@@ -1204,6 +1204,7 @@ gpg_error_t _cmd_pksign_type (assuan_context_t ctx, char *line, int typehint)
 		mechanism = CKM_ECDSA;
 	}
 	else {
+		mechanism = CKM_RSA_PKCS;
 		/*
 		 * sender prefixed data with algorithm OID
 		 */
