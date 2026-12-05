@@ -1173,11 +1173,6 @@ gpg_error_t _cmd_pksign_type (assuan_context_t ctx, char *line, int typehint)
 		size_t i;
 		int found = 0;
 
-		/* keyutil currently admits only named P-384 EC keys. */
-		if (gcry_pk_get_nbits (public_key) != 384) {
-			error = GPG_ERR_WRONG_PUBKEY_ALGO;
-			goto cleanup;
-		}
 		for (i = 0; i < sizeof (hashes) / sizeof (hashes[0]); i++) {
 			if (hash == NULL || !strcmp (hash, hashes[i].name)) {
 				if (hash != NULL && data->size == hashes[i].digest_size) {
