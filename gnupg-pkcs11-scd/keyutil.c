@@ -202,7 +202,8 @@ static gpg_err_code_t
 keyutil_get_p384_sexp (unsigned char *der, size_t len, gcry_sexp_t *p_sexp)
 {
 	gpg_err_code_t error = GPG_ERR_WRONG_PUBKEY_ALGO;
-	unsigned char q[97] = { 0x04 };
+	enum { P384_COORD_BYTES = 384 / 8 };
+	unsigned char q[1 + 2 * P384_COORD_BYTES] = { 0x04 };
 	gcry_sexp_t sexp = NULL;
 	gcry_ctx_t ec = NULL;
 	gcry_mpi_point_t point = NULL;
@@ -234,14 +235,17 @@ keyutil_get_p384_sexp (unsigned char *der, size_t len, gcry_sexp_t *p_sexp)
 		goto cleanup;
 	}
 	/* Some raw MPI exports include a leading zero sign octet. */
-	x_skip = x.size == 49 && x.data[0] == 0;
-	y_skip = y.size == 49 && y.data[0] == 0;
-	if (x.size - x_skip > 48 || y.size - y_skip > 48) {
+	x_skip = x.size == P384_COORD_BYTES + 1 && x.data[0] == 0;
+	y_skip = y.size == P384_COORD_BYTES + 1 && y.data[0] == 0;
+	if (
+		x.size - x_skip > P384_COORD_BYTES ||
+		y.size - y_skip > P384_COORD_BYTES
+	) {
 		error = GPG_ERR_BAD_KEY;
 		goto cleanup;
 	}
-	memcpy (q + 1 + 48 - (x.size - x_skip), x.data + x_skip, x.size - x_skip);
-	memcpy (q + 1 + 96 - (y.size - y_skip), y.data + y_skip, y.size - y_skip);
+	memcpy (q + 1 + P384_COORD_BYTES - (x.size - x_skip), x.data + x_skip, x.size - x_skip);
+	memcpy (q + 1 + 2 * P384_COORD_BYTES - (y.size - y_skip), y.data + y_skip, y.size - y_skip);
 #elif defined(ENABLE_OPENSSL)
 	X509 *cert = NULL;
 	EVP_PKEY *pubkey = NULL;
