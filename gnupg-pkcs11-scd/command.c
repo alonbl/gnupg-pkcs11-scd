@@ -1158,6 +1158,8 @@ gpg_error_t _cmd_pksign_type (assuan_context_t ctx, char *line, int typehint)
 		goto cleanup;
 	}
 	if ((ec_key = gcry_sexp_find_token (public_key, "ecc", 0)) != NULL) {
+		/* ECDSA uses the leftmost order bits of an oversized digest.
+		 * P-384's order is 384 bits, so truncation is byte aligned. */
 		const struct {
 			const char *name;
 			const unsigned char *prefix;
@@ -1171,9 +1173,12 @@ gpg_error_t _cmd_pksign_type (assuan_context_t ctx, char *line, int typehint)
 			{ "sha512", sha512_prefix, sizeof (sha512_prefix), 64, 48 }
 		};
 		size_t i;
-		int found = 0;
 
-		for (i = 0; i < sizeof (hashes) / sizeof (hashes[0]); i++) {
+		for (
+			i = 0;
+			i < sizeof (hashes) / sizeof (hashes[0]) && ec_data.data == NULL;
+			i++
+		) {
 			if (hash == NULL || !strcmp (hash, hashes[i].name)) {
 				if (hash != NULL && data->size == hashes[i].digest_size) {
 					ec_data.data = data->data;
@@ -1186,13 +1191,9 @@ gpg_error_t _cmd_pksign_type (assuan_context_t ctx, char *line, int typehint)
 					ec_data.data = data->data + hashes[i].prefix_size;
 					ec_data.size = hashes[i].sign_size;
 				}
-				if (ec_data.data != NULL) {
-					found = 1;
-					break;
-				}
 			}
 		}
-		if (!found) {
+		if (ec_data.data == NULL) {
 			error = GPG_ERR_UNSUPPORTED_ALGORITHM;
 			goto cleanup;
 		}
