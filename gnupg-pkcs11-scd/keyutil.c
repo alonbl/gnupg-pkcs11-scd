@@ -266,9 +266,18 @@ keyutil_get_p384_sexp (unsigned char *der, size_t len, gcry_sexp_t *p_sexp)
 	if (!group || EC_GROUP_get_curve_name (group) != NID_secp384r1) {
 		goto cleanup;
 	}
-	if (!pubpoint || EC_KEY_check_key (key) != 1 ||
-		EC_POINT_point2oct (group, pubpoint, POINT_CONVERSION_UNCOMPRESSED,
-			q, sizeof (q), NULL) != sizeof (q)) {
+	if (
+		!pubpoint ||
+		EC_KEY_check_key (key) != 1 ||
+		EC_POINT_point2oct (
+			group,
+			pubpoint,
+			POINT_CONVERSION_UNCOMPRESSED,
+			q,
+			sizeof (q),
+			NULL
+		) != sizeof (q)
+	) {
 		error = GPG_ERR_BAD_KEY;
 		goto cleanup;
 	}
